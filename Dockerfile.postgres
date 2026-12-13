@@ -1,5 +1,5 @@
-# PostgreSQL 18.3 Dockerfile
-FROM postgres:18.3
+# PostgreSQL 19.0 Dockerfile
+FROM postgres:19.0
 
 # Expose PostgreSQL port
 EXPOSE 5432
