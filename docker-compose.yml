@@ -24,7 +24,7 @@ services:
       - precis-network
 
   zipkin:
-    image: openzipkin/zipkin:latest
+    image: openzipkin/zipkin:3.6.1
     container_name: precis-zipkin
     ports:
       - "9411:9411"
