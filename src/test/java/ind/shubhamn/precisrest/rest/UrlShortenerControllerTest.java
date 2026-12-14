@@ -3,8 +3,11 @@ package ind.shubhamn.precisrest.rest;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ind.shubhamn.precisrest.dto.GetLongUrlRequestDTO;
@@ -117,5 +120,30 @@ public class UrlShortenerControllerTest {
                 .andDo(print())
                 .andExpect(status().isNotFound());
         verify(urlShortenerService, times(1)).getLongUrl(any());
+    }
+
+    @Test
+    public void getLongUrlByPathTest() throws Exception {
+        ShortenedUrl entity = new ShortenedUrl();
+        entity.setShortUrl("GRNHv-Vd");
+        entity.setLongUrl("http://www.google.com");
+
+        when(urlShortenerService.getLongUrl("GRNHv-Vd")).thenReturn(entity);
+        mockMvc.perform(get("http://localhost:8080/app/rest/long/GRNHv-Vd"))
+                .andDo(print())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shortUrl").value("GRNHv-Vd"))
+                .andExpect(jsonPath("$.longUrl").value("http://www.google.com"))
+                .andExpect(header().string("Cache-Control", "max-age=300, public, s-maxage=86400"));
+        verify(urlShortenerService, times(1)).getLongUrl("GRNHv-Vd");
+    }
+
+    @Test
+    public void getLongUrlByPathNotFoundTest() throws Exception {
+        when(urlShortenerService.getLongUrl("missing1")).thenThrow(new NoSuchElementException());
+        mockMvc.perform(get("http://localhost:8080/app/rest/long/missing1"))
+                .andDo(print())
+                .andExpect(status().isNotFound());
+        verify(urlShortenerService, times(1)).getLongUrl("missing1");
     }
 }

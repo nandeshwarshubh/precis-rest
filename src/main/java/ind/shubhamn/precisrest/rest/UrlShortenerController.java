@@ -8,11 +8,15 @@ import ind.shubhamn.precisrest.mapper.UrlMapper;
 import ind.shubhamn.precisrest.model.ShortenedUrl;
 import ind.shubhamn.precisrest.service.UrlShortenerService;
 import jakarta.validation.Valid;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Scope;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -96,5 +100,27 @@ public class UrlShortenerController {
         logger.trace("Returning response: {}", responseDto);
 
         return ResponseEntityHelper.successResponseEntity(responseDto);
+    }
+
+    /**
+     * Retrieves the original long URL via HTTP GET for cacheable lookups.
+     *
+     * @param shortUrl The short URL code
+     * @return ResponseEntity with the long URL details and cache headers
+     */
+    @GetMapping(value = "long/{shortUrl}")
+    public ResponseEntity<GetLongUrlResponseDTO> getLongUrlByPath(
+            @PathVariable("shortUrl") String shortUrl) {
+
+        logger.info("Retrieving long URL via GET for: {}", shortUrl);
+
+        ShortenedUrl entity = urlShortenerService.getLongUrl(shortUrl);
+
+        GetLongUrlResponseDTO responseDto = urlMapper.toGetLongUrlResponseDto(entity);
+
+        CacheControl cacheControl =
+                CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().sMaxAge(24, TimeUnit.HOURS);
+
+        return ResponseEntity.ok().cacheControl(cacheControl).body(responseDto);
     }
 }
