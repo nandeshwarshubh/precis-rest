@@ -1,9 +1,9 @@
 # [Precis](https://precis-rest.onrender.com/) - URL Shortening Service
 
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://openjdk.java.net/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.0.0-brightgreen.svg)](https://spring.io/projects/spring-boot)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.1-blue.svg)](https://www.postgresql.org/)
-[![Gradle](https://img.shields.io/badge/Gradle-9.1-green.svg)](https://gradle.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-brightgreen.svg)](https://spring.io/projects/spring-boot)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19.0-blue.svg)](https://www.postgresql.org/)
+[![Gradle](https://img.shields.io/badge/Gradle-9.9.4-green.svg)](https://gradle.org/)
 
 ## 📋 Table of Contents
 
@@ -101,7 +101,7 @@ Precis follows a **Layered Architecture** pattern with clear separation of conce
 │                   Database Layer                             │
 │                                                              │
 │  ┌──────────────────────────────────────────────────────┐  │
-│  │  PostgreSQL 18.1                                     │  │
+│  │  PostgreSQL 19.0                                     │  │
 │  │  - URL_SHORTEN Table                                 │  │
 │  └──────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
@@ -122,21 +122,23 @@ Precis follows a **Layered Architecture** pattern with clear separation of conce
 | Layer                | Technology                          | Version | Purpose                                    |
 |----------------------|-------------------------------------|---------|-------------------------------------------|
 | **Language**         | Java                                | 25      | Primary programming language              |
-| **Framework**        | Spring Boot                         | 4.0.0   | Application framework                     |
-| **Web**              | Spring Web MVC                      | 7.0.1   | REST API implementation                   |
-| **ORM**              | Hibernate / JPA                     | 7.1.8   | Object-relational mapping                 |
-| **Database**         | PostgreSQL                          | 18.1    | Primary data store                        |
-| **Migration**        | Flyway                              | 11.1.0  | Database schema versioning                |
-| **Build Tool**       | Gradle                              | 9.1     | Dependency management & build automation  |
-| **Testing**          | JUnit 5                             | 5.11.x  | Unit testing framework                    |
-| **Mocking**          | Mockito                             | 5.14.x  | Test mocking framework                    |
-| **Test DB**          | H2 Database                         | 2.3.x   | In-memory database for testing            |
-| **Containerization** | Docker / Docker Compose             | 3.8     | Local development environment             |
-| **JSON Processing**  | Jackson                             | 3.0.x   | JSON serialization/deserialization        |
-| **Validation**       | Hibernate Validator (Bean Validation)| 8.0.x  | Input validation (JSR-380)                |
+| **Framework**        | Spring Boot                         | 4.2.0   | Application framework                     |
+| **Web**              | Spring Web MVC                      | BOM     | REST API implementation                   |
+| **ORM**              | Hibernate / JPA                     | BOM     | Object-relational mapping                 |
+| **Database**         | PostgreSQL                          | 19.0    | Primary data store                        |
+| **Migration**        | Flyway                              | 13.14.0 | Database schema versioning                |
+| **Build Tool**       | Gradle                              | 9.9.4   | Dependency management & build automation  |
+| **Code Formatting**  | Spotless / google-java-format       | 8.12.0 / 2.0.0 | Automated Java code formatting     |
+| **Testing**          | JUnit 5                             | BOM     | Unit & integration testing framework      |
+| **Mocking**          | Mockito                             | BOM     | Test mocking framework                    |
+| **Test DB**          | H2 Database                         | BOM     | In-memory database for testing            |
+| **Containerization** | Docker / Docker Compose             | -       | Local development & deployment            |
+| **JSON Processing**  | Jackson                             | BOM     | JSON serialization/deserialization        |
+| **Validation**       | Hibernate Validator (Bean Validation)| BOM    | Input validation (JSR-380)                |
 | **Mapping**          | MapStruct                           | 1.6.3   | Entity-DTO mapping                        |
-| **Logging**          | SLF4J / Logback                     | 2.0.x   | Application logging                       |
-| **Tracing**          | Micrometer Tracing + Zipkin         | 1.4.x   | Distributed tracing                       |
+| **Boilerplate**      | Lombok                              | BOM     | Compile-time code generation              |
+| **Logging**          | SLF4J / Logback                     | BOM     | Application logging                       |
+| **Tracing**          | Micrometer Tracing + Zipkin         | BOM / 3.6.1 | Distributed tracing                   |
 
 ---
 
@@ -478,7 +480,7 @@ JAVA_OPTS=-Xmx512m -Xms256m
 
 ### Application Configuration
 
-#### `application.yml` (Production)
+#### `application.yml` (Default / Local)
 
 ```yaml
 database:
@@ -486,6 +488,10 @@ database:
   username: "postgres"
   password: "postgres"
 ```
+
+#### `application-prod.yml` (Production)
+
+Uses environment variables (`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `CORS_ALLOWED_ORIGINS`, `ZIPKIN_ENDPOINT`, `PORT`, and optional OAuth2 JWT settings) with production logging and tracing sampling (`0.1`).
 
 #### `application-test.yml` (Testing)
 
@@ -511,7 +517,8 @@ spring:
 
 | Profile | Purpose                          | Database | Auto-DDL |
 |---------|----------------------------------|----------|----------|
-| default | Production/Development           | PostgreSQL | update |
+| default | Local Development                | PostgreSQL | none (Flyway) |
+| prod    | Production                       | PostgreSQL | none (Flyway) |
 | test    | Unit & Integration Testing       | H2 (in-memory) | create-drop |
 
 ### Externalized Configuration
@@ -1150,8 +1157,8 @@ src/test/
 | Requirement | Version | Installation |
 |-------------|---------|--------------|
 | Java JDK    | 25+     | [OpenJDK](https://openjdk.org/) or [Microsoft Build of OpenJDK](https://learn.microsoft.com/en-us/java/openjdk/download) |
-| Gradle      | 9.1+    | Included via Gradle Wrapper |
-| PostgreSQL  | 18.1+   | [PostgreSQL](https://www.postgresql.org/download/) or Docker |
+| Gradle      | 9.9.4+  | Included via Gradle Wrapper |
+| PostgreSQL  | 19.0+   | [PostgreSQL](https://www.postgresql.org/download/) or Docker |
 | Docker      | 20.10+  | [Docker Desktop](https://www.docker.com/products/docker-desktop) (optional) |
 
 ### Local Development Setup
@@ -1171,11 +1178,11 @@ cd precis-rest
 docker-compose up -d
 ```
 
-This starts PostgreSQL 17 with:
+This starts PostgreSQL 19.0, Zipkin 3.6.1, and the `precis-app` service with:
 - Database: `precis`
 - Username: `postgres`
 - Password: `postgres`
-- Port: `5432`
+- Ports: `5432` (PostgreSQL), `9411` (Zipkin), `8080` (App)
 
 **Option B: Local PostgreSQL Installation**
 
@@ -1237,13 +1244,13 @@ curl -X POST http://localhost:8080/app/rest/shorten \
 
 ### Build Commands Reference
 
-All commands use `--configuration-cache` for improved build performance (20-40% faster). See `GRADLE_CONFIGURATION_CACHE.md` for details.
+All commands use `--configuration-cache` for improved build performance.
 
 ```bash
 # Clean build artifacts
 ./gradlew clean --configuration-cache
 
-# Compile source code
+# Compile source code (runs spotlessApply automatically)
 ./gradlew compileJava --configuration-cache
 
 # Run tests
@@ -1252,34 +1259,28 @@ All commands use `--configuration-cache` for improved build performance (20-40% 
 # Build without tests
 ./gradlew build -x test --configuration-cache
 
-# Generate test coverage report
-./gradlew jacocoTestReport --configuration-cache
+# Check code formatting (Spotless / google-java-format)
+./gradlew formatCheck --configuration-cache
 
-# Check for dependency updates
-./gradlew dependencyUpdates --configuration-cache
+# Apply code formatting (Spotless / google-java-format)
+./gradlew format --configuration-cache
 
 # View project dependencies
 ./gradlew dependencies --configuration-cache
 ```
 
-**Performance Tip**: First build creates cache (~14s), subsequent builds are 30-40% faster (~8-10s)!
+### Docker Build
 
-### Docker Build (Future Enhancement)
-
-```dockerfile
-# Dockerfile (example)
-FROM eclipse-temurin:25-jre-alpine
-WORKDIR /app
-COPY build/libs/precis-rest-0.0.1-SNAPSHOT.jar app.jar
-EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
-```
+The repository includes `Dockerfile.app`, `Dockerfile.render`, `Dockerfile.postgres`, and `docker-compose.yml`:
 
 ```bash
-# Build Docker image
-docker build -t precis-rest:latest .
+# Build and start all services (PostgreSQL, Zipkin, App)
+docker-compose up --build -d
 
-# Run container
+# Build only the application image
+docker build -f Dockerfile.app -t precis-rest:latest .
+
+# Run container standalone
 docker run -p 8080:8080 \
   -e DATABASE_URL=jdbc:postgresql://host.docker.internal:5432/precis \
   -e DATABASE_USERNAME=postgres \
@@ -1461,9 +1462,9 @@ readinessProbe:
 ### Configuration Management
 
 **Environment-Specific Configs**:
-- **Development**: `application-dev.yml`
-- **Staging**: `application-staging.yml`
+- **Default / Local**: `application.yml`
 - **Production**: `application-prod.yml`
+- **Testing**: `application-test.yml`
 
 **Secrets Management**:
 - **Kubernetes Secrets**: For database credentials
@@ -1650,18 +1651,17 @@ public String getLongUrl(String shortUrl) {
 - **Memory Overhead**: More object creation
 - **Performance**: Slight overhead vs. singleton
 
-#### 5. Hibernate Auto-DDL
+#### 5. Flyway Schema Management
 
-**Decision**: Use `hibernate.hbm2ddl.auto=update` for schema management
+**Decision**: Use Flyway migrations (`classpath:db/migration`) with `hibernate.hbm2ddl.auto=none` for PostgreSQL schema management
 
 **Rationale**:
-- **Rapid Development**: Automatic schema creation
-- **Simplicity**: No migration scripts needed initially
+- **Versioned Migrations**: Reproducible, auditable schema changes across environments
+- **Safety**: Prevents accidental destructive schema modifications by Hibernate
 
 **Trade-offs**:
-- **Production Risk**: Schema changes can be destructive
-- **No Rollback**: Cannot revert schema changes
-- **Recommended**: Migrate to Flyway/Liquibase for production
+- **Explicit Migration Scripts**: Schema changes require authoring SQL migration files
+- **Test Profile**: H2 test profile disables Flyway and uses `ddl-auto: create-drop`
 
 #### 6. UTC Timezone Enforcement
 
@@ -1790,14 +1790,9 @@ GET /app/rest/qr/{shortUrl}
 
 ### Technical Debt Areas
 
-1. **Security**: Enable Spring Security, implement authentication
-2. **Error Handling**: Implement proper HTTP status codes (404 for not found)
-3. **Input Validation**: Add JSR-303 validation annotations
-4. **Database Migrations**: Migrate from Hibernate Auto-DDL to Flyway
-5. **Observability**: Add Spring Boot Actuator and metrics
-6. **Documentation**: Generate OpenAPI/Swagger documentation
-7. **Testing**: Increase test coverage to 80%+
-8. **Logging**: Implement structured logging with correlation IDs
+1. **Security**: Enable Spring Security and enforce authentication/authorization on endpoints
+2. **Documentation**: Generate OpenAPI/Swagger documentation
+3. **Testing**: Increase test coverage to 80%+
 
 ### Scalability Roadmap
 
