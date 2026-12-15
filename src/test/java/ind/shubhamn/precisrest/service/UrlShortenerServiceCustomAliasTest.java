@@ -7,7 +7,12 @@ import static org.mockito.Mockito.*;
 import ind.shubhamn.precisrest.dao.UrlShortenerDAO;
 import ind.shubhamn.precisrest.exception.ShortUrlAlreadyExistsException;
 import ind.shubhamn.precisrest.model.ShortenedUrl;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
@@ -114,5 +119,78 @@ public class UrlShortenerServiceCustomAliasTest {
         assertEquals(8, result.getShortUrl().length()); // Auto-generated URLs are 8 characters
         assertEquals(longUrl, result.getLongUrl());
         verify(urlShortenerDAO, times(1)).save(any(ShortenedUrl.class));
+    }
+
+    @Test
+    public void
+            testShortenUrlWithCustomAlias_LongAliasConflict_GeneratesValidAvailableSuggestions() {
+        String longUrl = "https://www.example.com";
+        String customAlias = "existing"; // 8 chars (max allowed)
+        Pattern validAlias = Pattern.compile("^[a-zA-Z0-9_-]{3,8}$");
+
+        ShortenedUrl existingUrl = new ShortenedUrl();
+        existingUrl.setShortUrl(customAlias);
+        existingUrl.setLongUrl("https://www.other.com");
+
+        when(urlShortenerDAO.findByShortUrl(customAlias)).thenReturn(Optional.of(existingUrl));
+        when(urlShortenerDAO.findExistingShortUrls(any()))
+                .thenAnswer(invocation -> {
+                    Collection<String> candidates = invocation.getArgument(0);
+                    // Mark the first candidate as taken to verify DB filtering
+                    return candidates.isEmpty() ? Set.of() : Set.of(candidates.iterator().next());
+                });
+
+        ShortUrlAlreadyExistsException exception =
+                assertThrows(
+                        ShortUrlAlreadyExistsException.class,
+                        () -> urlShortenerService.shortenUrl(longUrl, customAlias));
+
+        assertEquals(3, exception.getSuggestions().size());
+        assertEquals(3, new HashSet<>(exception.getSuggestions()).size());
+        for (String suggestion : exception.getSuggestions()) {
+            assertTrue(
+                    validAlias.matcher(suggestion).matches(),
+                    "Suggestion must be 3-8 valid chars: " + suggestion);
+            assertNotEquals(customAlias, suggestion);
+            assertNotEquals("api", suggestion.toLowerCase());
+        }
+        verify(urlShortenerDAO, times(1)).findExistingShortUrls(any());
+    }
+
+    @Test
+    public void testShortenUrlWithCustomAlias_HeavyCollision_RetriesOnceAndFindsSuggestions() {
+        String longUrl = "https://www.example.com";
+        String customAlias = "link";
+        Pattern validAlias = Pattern.compile("^[a-zA-Z0-9_-]{3,8}$");
+
+        ShortenedUrl existingUrl = new ShortenedUrl();
+        existingUrl.setShortUrl(customAlias);
+        existingUrl.setLongUrl("https://www.other.com");
+
+        AtomicInteger lookupCount = new AtomicInteger(0);
+        when(urlShortenerDAO.findByShortUrl(customAlias)).thenReturn(Optional.of(existingUrl));
+        when(urlShortenerDAO.findExistingShortUrls(any()))
+                .thenAnswer(invocation -> {
+                    Collection<String> candidates = invocation.getArgument(0);
+                    if (lookupCount.incrementAndGet() == 1) {
+                        // First batch completely taken
+                        return new HashSet<>(candidates);
+                    }
+                    // Second batch available
+                    return Set.of();
+                });
+
+        ShortUrlAlreadyExistsException exception =
+                assertThrows(
+                        ShortUrlAlreadyExistsException.class,
+                        () -> urlShortenerService.shortenUrl(longUrl, customAlias));
+
+        assertEquals(3, exception.getSuggestions().size());
+        for (String suggestion : exception.getSuggestions()) {
+            assertTrue(validAlias.matcher(suggestion).matches());
+            assertNotEquals(customAlias, suggestion);
+            assertNotEquals("api", suggestion.toLowerCase());
+        }
+        verify(urlShortenerDAO, times(2)).findExistingShortUrls(any());
     }
 }
