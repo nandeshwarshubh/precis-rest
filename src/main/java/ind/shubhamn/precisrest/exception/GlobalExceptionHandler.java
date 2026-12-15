@@ -46,7 +46,7 @@ public class GlobalExceptionHandler {
                 ErrorCodes.ALIAS_ALREADY_EXISTS);
 
         return ResponseEntityHelper.failureResponseEntity(
-                ex, ErrorCodes.ALIAS_ALREADY_EXISTS, HttpStatus.CONFLICT);
+                ex, ErrorCodes.ALIAS_ALREADY_EXISTS, HttpStatus.CONFLICT, ex.getSuggestions());
     }
 
     /**

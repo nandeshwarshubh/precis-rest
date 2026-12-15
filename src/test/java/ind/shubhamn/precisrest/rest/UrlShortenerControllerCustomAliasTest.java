@@ -12,6 +12,7 @@ import ind.shubhamn.precisrest.dto.ShortenUrlRequestDTO;
 import ind.shubhamn.precisrest.exception.ShortUrlAlreadyExistsException;
 import ind.shubhamn.precisrest.model.ShortenedUrl;
 import ind.shubhamn.precisrest.service.UrlShortenerService;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -105,7 +106,9 @@ public class UrlShortenerControllerCustomAliasTest {
         request.setCustomAlias("existing");
 
         when(urlShortenerService.shortenUrl(eq("https://www.example.com"), eq("existing")))
-                .thenThrow(new ShortUrlAlreadyExistsException("existing"));
+                .thenThrow(
+                        new ShortUrlAlreadyExistsException(
+                                "existing", List.of("exist-26", "exist-v2", "existi-2")));
 
         // Act & Assert
         mockMvc.perform(
@@ -116,7 +119,10 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value(ErrorCodes.ALIAS_ALREADY_EXISTS))
                 .andExpect(jsonPath("$.message").exists())
-                .andExpect(jsonPath("$.status").value(409));
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.suggestions[0]").value("exist-26"))
+                .andExpect(jsonPath("$.suggestions[1]").value("exist-v2"))
+                .andExpect(jsonPath("$.suggestions[2]").value("existi-2"));
 
         verify(urlShortenerService, times(1))
                 .shortenUrl(eq("https://www.example.com"), eq("existing"));

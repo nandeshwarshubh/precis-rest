@@ -31,14 +31,14 @@
 **Precis** - A production-grade URL shortening service
 
 ### Business Summary
-Precis is a RESTful microservice that provides URL shortening capabilities, allowing users to convert long URLs into compact, shareable short URLs. The service generates deterministic short URLs using SHA-256 hashing and Base64 encoding, ensuring consistent results for identical input URLs. Additionally, users can specify custom aliases for personalized short URLs, with automatic validation to prevent duplicates.
+Precis is a RESTful microservice that provides URL shortening capabilities, allowing users to convert long URLs into compact, shareable short URLs. The service generates deterministic short URLs using SHA-256 hashing and Base64 encoding, ensuring consistent results for identical input URLs. Additionally, users can specify custom aliases for personalized short URLs, with automatic duplicate detection that suggests available alternative aliases on conflict, and a cacheable GET endpoint for fast URL lookups.
 
 ### Key Responsibilities
 - Generate short URLs from long URLs using cryptographic hashing (SHA-256 + Base64)
-- Support custom aliases for personalized short URLs
-- Validate custom alias availability and prevent duplicates
+- Support custom aliases (3–8 characters) for personalized short URLs
+- Validate custom alias availability, prevent duplicates, and return up to 3 available alias suggestions on conflict
 - Store URL mappings persistently in PostgreSQL database with timestamps
-- Retrieve original URLs from short URL identifiers
+- Retrieve original URLs via POST or cacheable GET (`Cache-Control` headers) endpoints
 - Provide RESTful API endpoints for URL operations
 - Handle concurrent requests with request-scoped controllers
 - Comprehensive logging with correlation IDs for request tracing
@@ -70,6 +70,7 @@ Precis follows a **Layered Architecture** pattern with clear separation of conce
 │  │  UrlShortenerController (REST API)                   │  │
 │  │  - POST /app/rest/shorten                            │  │
 │  │  - POST /app/rest/long                               │  │
+│  │  - GET  /app/rest/long/{shortUrl} (Cache-Control)    │  │
 │  └──────────────────────────────────────────────────────┘  │
 └────────────────────────┬────────────────────────────────────┘
                          │
@@ -80,8 +81,8 @@ Precis follows a **Layered Architecture** pattern with clear separation of conce
 │  ┌──────────────────────────────────────────────────────┐  │
 │  │  UrlShortenerService                                 │  │
 │  │  - Business Logic                                    │  │
-│  │  - SHA-256 Hashing                                   │  │
-│  │  - Base64 Encoding                                   │  │
+│  │  - SHA-256 Hashing & Base64 Encoding                 │  │
+│  │  - Available Alias Suggestion Generation             │  │
 │  └──────────────────────────────────────────────────────┘  │
 └────────────────────────┬────────────────────────────────────┘
                          │
@@ -191,13 +192,14 @@ ind.shubhamn.precisrest
 - **UrlShortenerController**: Exposes REST endpoints for URL operations
   - `POST /app/rest/shorten` - Create shortened URL
   - `POST /app/rest/long` - Retrieve original URL
+  - `GET /app/rest/long/{shortUrl}` - Retrieve original URL with `Cache-Control: max-age=300, public, s-maxage=86400` headers for cacheable lookups
   - Request-scoped for thread safety
   - Comprehensive logging at all levels (TRACE, DEBUG, INFO)
 - **WelcomeController**: Serves welcome page at root endpoint
   - `GET /` - Returns HTML welcome page
 - **ResponseEntityHelper**: Standardizes HTTP responses (success/error)
   - Success responses with 200 OK or custom status
-  - Error responses with appropriate HTTP status codes
+  - Error responses with appropriate HTTP status codes and optional alias suggestions
   - Comprehensive logging for all responses
 - **RestConfig**: Configures CORS policies for cross-origin requests
 - **SimpleCorsFilter**: Implements CORS filtering at servlet level
@@ -205,8 +207,8 @@ ind.shubhamn.precisrest
 #### **2. Service Layer (`service`)**
 - **UrlShortenerService**:
   - Implements URL shortening algorithm (SHA-256 + Base64)
-  - Supports custom aliases for short URLs
-  - Validates custom alias availability
+  - Supports custom aliases (3–8 characters) for short URLs
+  - Validates custom alias availability and, on conflict, generates up to 3 available, valid (3–8 character, excluding reserved aliases such as `api`) alias suggestions verified in at most 2 batch DB queries
   - Orchestrates business logic
   - Manages transactions
   - Comprehensive logging at all levels
@@ -215,6 +217,7 @@ ind.shubhamn.precisrest
 - **UrlShortenerDAO**: Spring Data JPA repository interface
   - Extends `JpaRepository` for CRUD operations
   - Custom query: `findByShortUrl(String shortUrl)`
+  - Custom batch query: `findExistingShortUrls(Collection<String> shortUrls)` for checking candidate alias availability
 - **DatabaseConfig**: Externalizes database connection properties
 - **JpaConfiguration**: Configures EntityManager, DataSource, and Hibernate
 
@@ -227,22 +230,22 @@ ind.shubhamn.precisrest
 #### **5. DTO Layer (`dto`)**
 - **ShortenUrlRequestDTO**: Request for creating shortened URL
   - Validates `longUrl` (required, max 2048 chars, valid URL format)
-  - Optional `customAlias` field
+  - Optional `customAlias` field (3–8 chars, letters, numbers, hyphens, underscores)
 - **ShortenUrlResponseDTO**: Response with shortened URL details
 - **GetLongUrlRequestDTO**: Request for retrieving original URL
   - Validates `shortUrl` (required, not blank)
 - **GetLongUrlResponseDTO**: Response with original URL details
 - **ErrorResponse**: Standardized error response format
-  - Fields: `errorCode`, `message`, `statusCode`
+  - Fields: `error`, `message`, `status`, `timestamp`, and optional `suggestions` (`@JsonInclude(NON_EMPTY)` — included on alias conflicts, omitted when empty)
 
 #### **6. Exception Handling (`exception`)**
 - **GlobalExceptionHandler**: Centralized exception handling
-  - Handles `ShortUrlAlreadyExistsException` (409 Conflict)
+  - Handles `ShortUrlAlreadyExistsException` (409 Conflict, including available alias `suggestions`)
   - Handles `MethodArgumentNotValidException` (400 Bad Request)
   - Handles `NoSuchElementException` (404 Not Found)
   - Handles generic `Exception` (500 Internal Server Error)
   - Comprehensive logging at all levels
-- **ShortUrlAlreadyExistsException**: Custom exception for duplicate aliases
+- **ShortUrlAlreadyExistsException**: Custom exception for duplicate aliases, carrying an immutable list of available alias `suggestions`
 
 #### **7. Validation Layer (`validation`)**
 - **UrlValidator**: Interface for URL validation
@@ -281,11 +284,12 @@ http://localhost:8080/app/rest
 
 ### Endpoints
 
-| Method | Endpoint       | Description                    | Request Body                | Response Body                |
-|--------|----------------|--------------------------------|-----------------------------|------------------------------|
-| GET    | `/`            | Welcome page                   | None                        | HTML                         |
-| POST   | `/shorten`     | Create a shortened URL         | `ShortenUrlRequestDTO`      | `ShortenUrlResponseDTO`      |
-| POST   | `/long`        | Retrieve original URL          | `GetLongUrlRequestDTO`      | `GetLongUrlResponseDTO`      |
+| Method | Endpoint             | Description                                  | Request Body           | Response Body           |
+|--------|----------------------|----------------------------------------------|------------------------|-------------------------|
+| GET    | `/`                  | Welcome page                                 | None                   | HTML                    |
+| POST   | `/shorten`           | Create a shortened URL                       | `ShortenUrlRequestDTO` | `ShortenUrlResponseDTO` |
+| POST   | `/long`              | Retrieve original URL                        | `GetLongUrlRequestDTO` | `GetLongUrlResponseDTO` |
+| GET    | `/long/{shortUrl}`   | Retrieve original URL (cacheable via HTTP)   | None                   | `GetLongUrlResponseDTO` |
 
 ### Request/Response Models
 
@@ -293,13 +297,13 @@ http://localhost:8080/app/rest
 ```json
 {
   "longUrl": "string (required, max 2048 chars, valid URL format)",
-  "customAlias": "string (optional, custom short URL alias)"
+  "customAlias": "string (optional, 3-8 chars, letters/numbers/hyphens/underscores)"
 }
 ```
 
 **Validation Rules:**
 - `longUrl`: Required, not blank, max 2048 characters, must be valid URL format
-- `customAlias`: Optional, if provided will be used as the short URL instead of auto-generated hash
+- `customAlias`: Optional, 3–8 characters matching `^[a-zA-Z0-9_-]*$`; if provided, used as the short URL instead of an auto-generated hash
 
 #### ShortenUrlResponseDTO
 ```json
@@ -334,9 +338,11 @@ http://localhost:8080/app/rest
 #### ErrorResponse
 ```json
 {
-  "errorCode": "string (error code constant)",
+  "error": "string (error code constant)",
   "message": "string (error description)",
-  "statusCode": "integer (HTTP status code)"
+  "status": "integer (HTTP status code)",
+  "timestamp": "timestamp (ISO 8601 format)",
+  "suggestions": ["string (optional, up to 3 available alias suggestions on 409 Conflict; omitted when empty)"]
 }
 ```
 
@@ -371,14 +377,14 @@ curl -X POST http://localhost:8080/app/rest/shorten \
   -H "Content-Type: application/json" \
   -d '{
     "longUrl": "https://www.example.com/very/long/url/path",
-    "customAlias": "my-custom-url"
+    "customAlias": "my-link"
   }'
 ```
 
 **Success Response (200 OK):**
 ```json
 {
-  "shortUrl": "my-custom-url",
+  "shortUrl": "my-link",
   "longUrl": "https://www.example.com/very/long/url/path",
   "createdAt": "2026-01-21T00:00:00Z",
   "expiresAt": null
@@ -386,15 +392,36 @@ curl -X POST http://localhost:8080/app/rest/shorten \
 ```
 
 **Error Response - Alias Already Exists (409 Conflict):**
+When a requested custom alias is already taken, the response includes up to 3 available, valid (3–8 character) alternative alias `suggestions` verified against the database:
 ```json
 {
-  "errorCode": "ALIAS_ALREADY_EXISTS",
-  "message": "Short URL alias 'my-custom-url' already exists",
-  "statusCode": 409
+  "error": "ALIAS_ALREADY_EXISTS",
+  "message": "Short URL 'existing' is already in use. Please choose a different alias.",
+  "status": 409,
+  "timestamp": "2026-12-15T00:00:00",
+  "suggestions": ["exist-26", "exist-v2", "existi-2"]
 }
 ```
 
-#### 3. Retrieve Original URL
+#### 3. Retrieve Original URL (GET - Cacheable)
+
+**Request:**
+```bash
+curl -i http://localhost:8080/app/rest/long/GRNHv-Vd
+```
+
+**Success Response (200 OK):**
+Returns `Cache-Control: max-age=300, public, s-maxage=86400` (5-minute browser cache, 24-hour shared/CDN cache) for fast redirect lookups:
+```json
+{
+  "shortUrl": "GRNHv-Vd",
+  "longUrl": "https://www.example.com/very/long/url/path?param1=value1&param2=value2",
+  "createdAt": "2026-01-21T00:00:00Z",
+  "expiresAt": null
+}
+```
+
+#### 4. Retrieve Original URL (POST)
 
 **Request:**
 ```bash
@@ -418,13 +445,14 @@ curl -X POST http://localhost:8080/app/rest/long \
 **Error Response - Not Found (404 Not Found):**
 ```json
 {
-  "errorCode": "NOT_FOUND",
+  "error": "NOT_FOUND",
   "message": "No value present",
-  "statusCode": 404
+  "status": 404,
+  "timestamp": "2026-12-15T00:00:00"
 }
 ```
 
-#### 4. Validation Error Example
+#### 5. Validation Error Example
 
 **Request:**
 ```bash
@@ -438,9 +466,10 @@ curl -X POST http://localhost:8080/app/rest/shorten \
 **Error Response (400 Bad Request):**
 ```json
 {
-  "errorCode": "VALIDATION_ERROR",
-  "message": "Validation failed: longUrl - must not be blank; ",
-  "statusCode": 400
+  "error": "VALIDATION_ERROR",
+  "message": "Validation failed: longUrl - URL cannot be empty; ",
+  "status": 400,
+  "timestamp": "2026-12-15T00:00:00"
 }
 ```
 
@@ -701,12 +730,15 @@ Roles:
 
 ```java
 public class ShortenUrlRequestDTO {
-    @NotBlank(message = "Long URL must not be blank")
-    @Size(max = 2048, message = "Long URL must not exceed 2048 characters")
-    @Pattern(regexp = "^https?://.*", message = "Long URL must be a valid URL")
+    @NotBlank(message = "URL cannot be empty")
+    @Size(max = 2048, message = "URL cannot exceed 2048 characters")
+    @UrlValidator
     private String longUrl;
 
-    @Size(max = 255, message = "Custom alias must not exceed 255 characters")
+    @Size(min = 3, max = 8, message = "Custom alias must be between 3 and 8 characters")
+    @Pattern(
+            regexp = "^[a-zA-Z0-9_-]*$",
+            message = "Custom alias can only contain letters, numbers, hyphens, and underscores")
     private String customAlias;
 }
 
@@ -748,7 +780,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleShortUrlAlreadyExists(
             ShortUrlAlreadyExistsException ex) {
         return ResponseEntityHelper.failureResponseEntity(
-                ex, ErrorCodes.ALIAS_ALREADY_EXISTS, HttpStatus.CONFLICT);
+                ex, ErrorCodes.ALIAS_ALREADY_EXISTS, HttpStatus.CONFLICT, ex.getSuggestions());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -776,22 +808,25 @@ public class GlobalExceptionHandler {
 
 ### Exception Handling Strategy
 
-| Exception Type                      | Error Code               | HTTP Status | Description                          |
-|-------------------------------------|--------------------------|-------------|--------------------------------------|
-| ShortUrlAlreadyExistsException      | ALIAS_ALREADY_EXISTS     | 409         | Custom alias already in use          |
-| MethodArgumentNotValidException     | VALIDATION_ERROR         | 400         | Request validation failed            |
-| NoSuchElementException              | NOT_FOUND                | 404         | Short URL not found in database      |
-| Exception (generic)                 | INTERNAL_SERVER_ERROR    | 500         | Unexpected server error              |
+| Exception Type                      | Error Code               | HTTP Status | Description                                                      |
+|-------------------------------------|--------------------------|-------------|------------------------------------------------------------------|
+| ShortUrlAlreadyExistsException      | ALIAS_ALREADY_EXISTS     | 409         | Custom alias already in use (includes available `suggestions`)   |
+| MethodArgumentNotValidException     | VALIDATION_ERROR         | 400         | Request validation failed                                        |
+| NoSuchElementException              | NOT_FOUND                | 404         | Short URL not found in database                                  |
+| Exception (generic)                 | INTERNAL_SERVER_ERROR    | 500         | Unexpected server error                                          |
 
 ### Error Response Format
 
 ```json
 {
-  "errorCode": "NOT_FOUND",
-  "message": "Detailed error message",
-  "statusCode": 404
+  "error": "ALIAS_ALREADY_EXISTS",
+  "message": "Short URL 'existing' is already in use. Please choose a different alias.",
+  "status": 409,
+  "timestamp": "2026-12-15T00:00:00",
+  "suggestions": ["exist-26", "exist-v2", "existi-2"]
 }
 ```
+> **Note**: `suggestions` is annotated with `@JsonInclude(JsonInclude.Include.NON_EMPTY)` and is only included when alias suggestions are present (e.g., on `409 Conflict` alias collisions).
 
 ### Logging Framework
 
@@ -937,7 +972,7 @@ management:
 
 ### Test Coverage
 
-**Current Test Suite**: 20 tests across 6 test classes
+**Current Test Suite**: 24 tests across 6 test classes
 
 ```
 src/test/java/ind/shubhamn/precisrest/
@@ -946,11 +981,11 @@ src/test/java/ind/shubhamn/precisrest/
 │   └── ControllerTest.java                              # Custom test annotation
 ├── rest/
 │   ├── UrlShortenerControllerTest.java                  # Controller tests (7 tests)
-│   ├── UrlShortenerControllerCustomAliasTest.java       # Custom alias tests (4 tests)
-│   └── WelcomeControllerTest.java                       # Welcome page test (1 test)
+│   ├── UrlShortenerControllerCustomAliasTest.java       # Custom alias tests (6 tests)
+│   └── WelcomeControllerTest.java                       # Welcome page tests (2 tests)
 └── service/
-    ├── UrlShortenerServiceTest.java                     # Service tests (4 tests)
-    └── UrlShortenerServiceCustomAliasTest.java          # Custom alias service tests (3 tests)
+    ├── UrlShortenerServiceTest.java                     # Service tests (2 tests)
+    └── UrlShortenerServiceCustomAliasTest.java          # Custom alias service tests (6 tests)
 ```
 
 ### Testing Layers
@@ -959,12 +994,11 @@ src/test/java/ind/shubhamn/precisrest/
 
 **Service Layer Tests** (`UrlShortenerServiceTest`)
 - Framework: JUnit 5 + Mockito
-- Mocks: `UrlShortenerDAO`, `UrlMapper`
+- Mocks: `UrlShortenerDAO`
 - Coverage: Business logic isolation
-- Tests: 4 tests covering URL shortening and retrieval
+- Tests: 2 tests covering auto-generated URL shortening and retrieval
 
 ```java
-@ExtendWith(MockitoExtension.class)
 public class UrlShortenerServiceTest {
     @InjectMocks
     private UrlShortenerService urlShortenerService;
@@ -972,34 +1006,31 @@ public class UrlShortenerServiceTest {
     @Mock
     private UrlShortenerDAO urlShortenerDAO;
 
-    @Mock
-    private UrlMapper urlMapper;
-
     @Test
-    public void testShortenUrl_Success() {
+    public void shortenUrlTest() throws Exception {
         // Test auto-generated URL shortening
     }
 
     @Test
-    public void testGetLongUrl_Success() {
+    public void getLongUrlTest() throws Exception {
         // Test URL retrieval
     }
 }
 ```
 
 **Custom Alias Service Tests** (`UrlShortenerServiceCustomAliasTest`)
-- Tests: 3 tests covering custom alias functionality
-- Scenarios: Success, duplicate alias, null alias
+- Tests: 6 tests covering custom alias functionality and conflict suggestions
+- Scenarios: Success, duplicate alias, different URLs with different aliases, null alias fallback, valid available suggestion generation on conflict (with DB batch filtering), and retry behavior under heavy collision
 
 ```java
 @Test
-public void testShortenUrl_WithCustomAlias_Success() {
-    // Test custom alias creation
+public void testShortenUrlWithCustomAlias_LongAliasConflict_GeneratesValidAvailableSuggestions() {
+    // Verifies 3 unique valid (3-8 char) non-reserved suggestions filtered against DB
 }
 
 @Test
-public void testShortenUrl_WithCustomAlias_AlreadyExists() {
-    // Test duplicate alias handling
+public void testShortenUrlWithCustomAlias_HeavyCollision_RetriesOnceAndFindsSuggestions() {
+    // Verifies second batch lookup when first candidate batch is completely taken
 }
 ```
 
@@ -1007,37 +1038,34 @@ public void testShortenUrl_WithCustomAlias_AlreadyExists() {
 
 **Controller Tests** (`UrlShortenerControllerTest`)
 - Framework: Spring Boot Test + MockMvc
-- Annotation: `@ControllerTest` (custom annotation)
-- Mocks: `@MockBean` for service layer
-- Tests: 7 tests covering all controller endpoints
+- Mocks: `@MockitoBean` for service layer
+- Tests: 7 tests covering `POST /shorten`, `POST /long`, and cacheable `GET /long/{shortUrl}` endpoints (including `Cache-Control: max-age=300, public, s-maxage=86400` header verification)
 
 ```java
-@ControllerTest
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
 public class UrlShortenerControllerTest {
-    @Autowired
-    private MockMvc mockMvc;
-
-    @MockBean
+    @MockitoBean
     private UrlShortenerService urlShortenerService;
 
     @Test
-    public void testShortenUrl_Success() throws Exception {
-        // Test POST /shorten endpoint
+    public void createShortenedUrlTest() throws Exception {
+        // Test POST /app/rest/shorten endpoint
     }
 
     @Test
-    public void testGetLongUrl_Success() throws Exception {
-        // Test POST /long endpoint
+    public void getLongUrlByPathTest() throws Exception {
+        // Test GET /app/rest/long/{shortUrl} endpoint & Cache-Control header
     }
 }
 ```
 
 **Custom Alias Controller Tests** (`UrlShortenerControllerCustomAliasTest`)
-- Tests: 4 tests covering custom alias scenarios
-- Scenarios: Success, duplicate alias, validation errors
+- Tests: 6 tests covering custom alias scenarios
+- Scenarios: Success with/without alias, duplicate alias returning `409 Conflict` with `suggestions`, invalid characters, alias too short (< 3 chars), and alias too long (> 8 chars)
 
 **Welcome Controller Tests** (`WelcomeControllerTest`)
-- Tests: 1 test for welcome page endpoint
+- Tests: 2 tests for welcome page endpoint (`Accept: text/html` and default Accept header)
 - Validates HTML response
 
 **Application Context Test** (`PrecisApplicationTests`)
@@ -1060,28 +1088,32 @@ public @interface ControllerTest {
 
 #### 4. Test Scenarios Covered
 
-| Test Case                                      | Class                                  | Type        | Purpose                          |
-|------------------------------------------------|----------------------------------------|-------------|----------------------------------|
-| `contextLoads()`                               | PrecisApplicationTests                 | Integration | Spring context initialization    |
-| `testShortenUrl_Success()`                     | UrlShortenerControllerTest             | Controller  | Successful URL shortening        |
-| `testShortenUrl_ValidationError()`             | UrlShortenerControllerTest             | Controller  | Validation error handling        |
-| `testShortenUrl_ServiceException()`            | UrlShortenerControllerTest             | Controller  | Service exception handling       |
-| `testGetLongUrl_Success()`                     | UrlShortenerControllerTest             | Controller  | Successful URL retrieval         |
-| `testGetLongUrl_NotFound()`                    | UrlShortenerControllerTest             | Controller  | Not found error handling         |
-| `testGetLongUrl_ValidationError()`             | UrlShortenerControllerTest             | Controller  | Validation error handling        |
-| `testGetLongUrl_ServiceException()`            | UrlShortenerControllerTest             | Controller  | Service exception handling       |
-| `testShortenUrl_WithCustomAlias_Success()`     | UrlShortenerControllerCustomAliasTest  | Controller  | Custom alias creation            |
-| `testShortenUrl_WithCustomAlias_AlreadyExists()`| UrlShortenerControllerCustomAliasTest | Controller  | Duplicate alias handling         |
-| `testShortenUrl_WithCustomAlias_ValidationError()`| UrlShortenerControllerCustomAliasTest| Controller  | Custom alias validation          |
-| `testShortenUrl_WithCustomAlias_NullAlias()`   | UrlShortenerControllerCustomAliasTest  | Controller  | Null alias handling              |
-| `testWelcomePage()`                            | WelcomeControllerTest                  | Controller  | Welcome page rendering           |
-| `testShortenUrl_Success()`                     | UrlShortenerServiceTest                | Service     | Service layer shortening logic   |
-| `testShortenUrl_NullLongUrl()`                 | UrlShortenerServiceTest                | Service     | Null URL handling                |
-| `testGetLongUrl_Success()`                     | UrlShortenerServiceTest                | Service     | Service layer retrieval logic    |
-| `testGetLongUrl_NotFound()`                    | UrlShortenerServiceTest                | Service     | Not found handling               |
-| `testShortenUrl_WithCustomAlias_Success()`     | UrlShortenerServiceCustomAliasTest     | Service     | Custom alias service logic       |
-| `testShortenUrl_WithCustomAlias_AlreadyExists()`| UrlShortenerServiceCustomAliasTest    | Service     | Duplicate alias service logic    |
-| `testShortenUrl_WithCustomAlias_NullAlias()`   | UrlShortenerServiceCustomAliasTest     | Service     | Null alias service logic         |
+| Test Case                                                                       | Class                                  | Type        | Purpose                                                           |
+|---------------------------------------------------------------------------------|----------------------------------------|-------------|-------------------------------------------------------------------|
+| `contextLoads()`                                                                | PrecisApplicationTests                 | Integration | Spring context initialization                                     |
+| `createShortenedUrlTest()`                                                      | UrlShortenerControllerTest             | Controller  | Successful URL shortening via POST                                |
+| `createShortenedUrlWithExceptionTest()`                                         | UrlShortenerControllerTest             | Controller  | Service exception handling on POST `/shorten`                     |
+| `getLongUrlTest()`                                                              | UrlShortenerControllerTest             | Controller  | Successful URL retrieval via POST `/long`                         |
+| `getLongUrlWithExceptionTest()`                                                 | UrlShortenerControllerTest             | Controller  | Service exception handling on POST `/long`                        |
+| `getLongUrlWithNoSuchElementExceptionTest()`                                    | UrlShortenerControllerTest             | Controller  | 404 Not Found handling on POST `/long`                            |
+| `getLongUrlByPathTest()`                                                        | UrlShortenerControllerTest             | Controller  | Cacheable GET `/long/{shortUrl}` with `Cache-Control` headers     |
+| `getLongUrlByPathNotFoundTest()`                                                | UrlShortenerControllerTest             | Controller  | 404 Not Found handling on GET `/long/{shortUrl}`                  |
+| `testCreateShortenedUrl_WithCustomAlias_Success()`                              | UrlShortenerControllerCustomAliasTest  | Controller  | Custom alias creation                                             |
+| `testCreateShortenedUrl_WithoutCustomAlias_Success()`                           | UrlShortenerControllerCustomAliasTest  | Controller  | Auto-generated fallback when alias is omitted                     |
+| `testCreateShortenedUrl_CustomAliasAlreadyExists_ReturnsConflict()`             | UrlShortenerControllerCustomAliasTest  | Controller  | 409 Conflict response with `suggestions` list                     |
+| `testCreateShortenedUrl_InvalidCustomAlias_ReturnsBadRequest()`                 | UrlShortenerControllerCustomAliasTest  | Controller  | Validation error for invalid characters in custom alias           |
+| `testCreateShortenedUrl_CustomAliasTooShort_ReturnsBadRequest()`                | UrlShortenerControllerCustomAliasTest  | Controller  | Validation error for custom alias shorter than 3 chars            |
+| `testCreateShortenedUrl_CustomAliasTooLong_ReturnsBadRequest()`                 | UrlShortenerControllerCustomAliasTest  | Controller  | Validation error for custom alias longer than 8 chars             |
+| `testWelcomePage_Html()`                                                        | WelcomeControllerTest                  | Controller  | Welcome page HTML rendering with `Accept: text/html`              |
+| `testWelcomePage_DefaultAccept()`                                               | WelcomeControllerTest                  | Controller  | Welcome page rendering with default Accept header                 |
+| `shortenUrlTest()`                                                              | UrlShortenerServiceTest                | Service     | Auto-generated URL shortening logic                               |
+| `getLongUrlTest()`                                                              | UrlShortenerServiceTest                | Service     | Service layer retrieval logic                                     |
+| `testShortenUrlWithCustomAlias_Success()`                                       | UrlShortenerServiceCustomAliasTest     | Service     | Custom alias service logic                                        |
+| `testShortenUrlWithCustomAlias_AlreadyExists()`                                 | UrlShortenerServiceCustomAliasTest     | Service     | Duplicate alias exception handling                                |
+| `testShortenUrlWithCustomAlias_DifferentUrls()`                                 | UrlShortenerServiceCustomAliasTest     | Service     | Distinct custom aliases for different URLs                        |
+| `testShortenUrl_AutoGenerated_StillWorks()`                                     | UrlShortenerServiceCustomAliasTest     | Service     | Auto-generated 8-char URL when custom alias is null               |
+| `testShortenUrlWithCustomAlias_LongAliasConflict_GeneratesValidAvailableSuggestions()` | UrlShortenerServiceCustomAliasTest | Service     | Generates 3 valid available suggestions via DB batch check        |
+| `testShortenUrlWithCustomAlias_HeavyCollision_RetriesOnceAndFindsSuggestions()` | UrlShortenerServiceCustomAliasTest     | Service     | Retries suggestion batch once when first batch is fully taken     |
 
 ### Test Database Configuration
 
@@ -1850,6 +1882,6 @@ For questions or support, please contact:
 
 ---
 
-**Last Updated**: January 2026
+**Last Updated**: December 2026
 **Version**: 0.0.1-SNAPSHOT
 **Maintained By**: Shubham N.

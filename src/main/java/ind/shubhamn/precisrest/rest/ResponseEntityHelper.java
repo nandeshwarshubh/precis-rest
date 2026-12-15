@@ -1,6 +1,7 @@
 package ind.shubhamn.precisrest.rest;
 
 import ind.shubhamn.precisrest.dto.ErrorResponse;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -81,6 +82,21 @@ public class ResponseEntityHelper {
      */
     public static ResponseEntity<ErrorResponse> failureResponseEntity(
             Exception exception, String errorCode, HttpStatus status) {
+        return failureResponseEntity(exception, errorCode, status, null);
+    }
+
+    /**
+     * Creates an error ResponseEntity with ErrorResponse body, custom HTTP status, and optional
+     * alias suggestions.
+     *
+     * @param exception The exception that occurred
+     * @param errorCode The error code to include in the response
+     * @param status The HTTP status code
+     * @param suggestions Optional list of available alias suggestions
+     * @return ResponseEntity with ErrorResponse body and specified status
+     */
+    public static ResponseEntity<ErrorResponse> failureResponseEntity(
+            Exception exception, String errorCode, HttpStatus status, List<String> suggestions) {
 
         logger.trace(
                 "Creating failure response entity: errorCode={}, status={}, exceptionType={}",
@@ -114,7 +130,7 @@ public class ResponseEntityHelper {
         }
 
         ErrorResponse errorResponse =
-                new ErrorResponse(errorCode, exception.getMessage(), status.value());
+                new ErrorResponse(errorCode, exception.getMessage(), status.value(), suggestions);
 
         logger.info("Returning error response: errorCode={}, status={}", errorCode, status.value());
 
