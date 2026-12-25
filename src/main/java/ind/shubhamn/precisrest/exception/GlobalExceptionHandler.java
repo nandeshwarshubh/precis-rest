@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -112,6 +113,52 @@ public class GlobalExceptionHandler {
 
         return ResponseEntityHelper.failureResponseEntity(
                 ex, ErrorCodes.NOT_FOUND, HttpStatus.NOT_FOUND);
+    }
+
+    /**
+     * Handles UrlExpiredException when a requested short URL has expired.
+     *
+     * @param ex The exception
+     * @return ResponseEntity with ErrorResponse and HTTP 410 Gone status
+     */
+    @ExceptionHandler(UrlExpiredException.class)
+    public ResponseEntity<ErrorResponse> handleUrlExpiredException(UrlExpiredException ex) {
+        logger.info("Short URL has expired, returning 410 Gone: {}", ex.getMessage());
+
+        return ResponseEntityHelper.failureResponseEntity(
+                ex, ErrorCodes.URL_EXPIRED, HttpStatus.GONE);
+    }
+
+    /**
+     * Handles InvalidExpiryException when an expiration timestamp is invalid or out of bounds.
+     *
+     * @param ex The exception
+     * @return ResponseEntity with ErrorResponse and HTTP 400 Bad Request status
+     */
+    @ExceptionHandler(InvalidExpiryException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidExpiryException(InvalidExpiryException ex) {
+        logger.info("Invalid expiry value, returning 400 Bad Request: {}", ex.getMessage());
+
+        return ResponseEntityHelper.failureResponseEntity(
+                ex, ErrorCodes.VALIDATION_ERROR, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * Handles unreadable HTTP payloads (e.g., malformed JSON or invalid ISO-8601 timestamps).
+     *
+     * @param ex The exception
+     * @return ResponseEntity with ErrorResponse and HTTP 400 Bad Request status
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException ex) {
+        logger.warn("Malformed request payload: {}", ex.getMessage());
+
+        return ResponseEntityHelper.failureResponseEntity(
+                ErrorCodes.VALIDATION_ERROR,
+                "Invalid request payload or timestamp format. Use ISO-8601 UTC format for"
+                        + " expiresAt (e.g. 2026-12-31T23:59:59Z).",
+                HttpStatus.BAD_REQUEST);
     }
 
     /**

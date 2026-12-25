@@ -1,6 +1,6 @@
 package ind.shubhamn.precisrest.dto;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -13,8 +13,8 @@ public class GetLongUrlResponseDTO {
 
     private String shortUrl;
     private String longUrl;
-    private LocalDateTime createdAt;
-    private LocalDateTime expiresAt;
+    private Instant createdAt;
+    private Instant expiresAt;
 
     public GetLongUrlResponseDTO(String shortUrl, String longUrl) {
         this.shortUrl = shortUrl;

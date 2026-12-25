@@ -8,6 +8,8 @@ import ind.shubhamn.precisrest.mapper.UrlMapper;
 import ind.shubhamn.precisrest.model.ShortenedUrl;
 import ind.shubhamn.precisrest.service.UrlShortenerService;
 import jakarta.validation.Valid;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,10 +40,18 @@ public class UrlShortenerController {
 
     @Autowired private UrlMapper urlMapper;
 
+    @Autowired(required = false)
+    private Clock clock = Clock.systemUTC();
+
+    private Clock effectiveClock() {
+        return clock != null ? clock : Clock.systemUTC();
+    }
+
     /**
-     * Creates a shortened URL with optional custom alias.
+     * Creates a shortened URL with optional custom alias and optional expiration timestamp.
      *
-     * @param requestDto The request containing longUrl and optional customAlias
+     * @param requestDto The request containing longUrl, optional customAlias, and optional
+     *     expiresAt
      * @return ResponseEntity with the shortened URL details
      * @throws Exception if URL shortening fails
      */
@@ -50,9 +60,10 @@ public class UrlShortenerController {
             @Valid @RequestBody ShortenUrlRequestDTO requestDto) throws Exception {
 
         logger.trace(
-                "Received shorten URL request: longUrl={}, customAlias={}",
+                "Received shorten URL request: longUrl={}, customAlias={}, expiresAt={}",
                 requestDto.getLongUrl(),
-                requestDto.getCustomAlias());
+                requestDto.getCustomAlias(),
+                requestDto.getExpiresAt());
 
         logger.debug("Processing URL shortening request for: {}", requestDto.getLongUrl());
 
@@ -60,7 +71,9 @@ public class UrlShortenerController {
 
         ShortenedUrl entity =
                 urlShortenerService.shortenUrl(
-                        requestDto.getLongUrl(), requestDto.getCustomAlias());
+                        requestDto.getLongUrl(),
+                        requestDto.getCustomAlias(),
+                        requestDto.getExpiresAt());
 
         logger.debug("URL shortened successfully: shortUrl={}", entity.getShortUrl());
 
@@ -118,9 +131,26 @@ public class UrlShortenerController {
 
         GetLongUrlResponseDTO responseDto = urlMapper.toGetLongUrlResponseDto(entity);
 
-        CacheControl cacheControl =
-                CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().sMaxAge(24, TimeUnit.HOURS);
+        CacheControl cacheControl = buildCacheControl(entity);
 
         return ResponseEntity.ok().cacheControl(cacheControl).body(responseDto);
+    }
+
+    private CacheControl buildCacheControl(ShortenedUrl entity) {
+        if (entity.getExpiresAt() == null) {
+            return CacheControl.maxAge(5, TimeUnit.MINUTES)
+                    .cachePublic()
+                    .sMaxAge(24, TimeUnit.HOURS);
+        }
+        long remainingSeconds =
+                Duration.between(effectiveClock().instant(), entity.getExpiresAt()).getSeconds();
+        if (remainingSeconds <= 0) {
+            return CacheControl.noStore();
+        }
+        long maxAge = Math.min(300L, remainingSeconds);
+        long sMaxAge = Math.min(86400L, remainingSeconds);
+        return CacheControl.maxAge(maxAge, TimeUnit.SECONDS)
+                .cachePublic()
+                .sMaxAge(sMaxAge, TimeUnit.SECONDS);
     }
 }

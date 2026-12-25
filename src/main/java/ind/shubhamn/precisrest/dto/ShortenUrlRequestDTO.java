@@ -4,6 +4,7 @@ import ind.shubhamn.precisrest.validation.UrlValidator;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -28,8 +29,15 @@ public class ShortenUrlRequestDTO {
             message = "Custom alias can only contain letters, numbers, hyphens, and underscores")
     private String customAlias;
 
+    private Instant expiresAt;
+
     public ShortenUrlRequestDTO(String longUrl) {
         this.longUrl = longUrl;
+    }
+
+    public ShortenUrlRequestDTO(String longUrl, String customAlias) {
+        this.longUrl = longUrl;
+        this.customAlias = customAlias;
     }
 
     public boolean hasCustomAlias() {

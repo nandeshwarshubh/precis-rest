@@ -4,7 +4,12 @@ database:
   password: "postgres"
 
 cors:
-  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4000}
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+
+precis:
+  expiry:
+    min-ttl: ${PRECIS_EXPIRY_MIN_TTL:PT1M}
+    max-ttl: ${PRECIS_EXPIRY_MAX_TTL:P365D}
 
 spring:
   application:
