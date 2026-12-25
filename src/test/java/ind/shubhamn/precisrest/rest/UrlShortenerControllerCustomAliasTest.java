@@ -2,6 +2,7 @@ package ind.shubhamn.precisrest.rest;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
@@ -55,7 +56,7 @@ public class UrlShortenerControllerCustomAliasTest {
         entity.setShortUrl("my-link");
         entity.setLongUrl("https://www.example.com");
 
-        when(urlShortenerService.shortenUrl(eq("https://www.example.com"), eq("my-link")))
+        when(urlShortenerService.shortenUrl(eq("https://www.example.com"), eq("my-link"), isNull()))
                 .thenReturn(entity);
 
         // Act & Assert
@@ -69,7 +70,7 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andExpect(jsonPath("$.longUrl").value("https://www.example.com"));
 
         verify(urlShortenerService, times(1))
-                .shortenUrl(eq("https://www.example.com"), eq("my-link"));
+                .shortenUrl(eq("https://www.example.com"), eq("my-link"), isNull());
     }
 
     @Test
@@ -82,7 +83,7 @@ public class UrlShortenerControllerCustomAliasTest {
         entity.setShortUrl("abc12345");
         entity.setLongUrl("https://www.example.com");
 
-        when(urlShortenerService.shortenUrl(eq("https://www.example.com"), eq(null)))
+        when(urlShortenerService.shortenUrl(eq("https://www.example.com"), isNull(), isNull()))
                 .thenReturn(entity);
 
         // Act & Assert
@@ -95,7 +96,8 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andExpect(jsonPath("$.shortUrl").value("abc12345"))
                 .andExpect(jsonPath("$.longUrl").value("https://www.example.com"));
 
-        verify(urlShortenerService, times(1)).shortenUrl(eq("https://www.example.com"), eq(null));
+        verify(urlShortenerService, times(1))
+                .shortenUrl(eq("https://www.example.com"), isNull(), isNull());
     }
 
     @Test
@@ -105,7 +107,8 @@ public class UrlShortenerControllerCustomAliasTest {
         request.setLongUrl("https://www.example.com");
         request.setCustomAlias("existing");
 
-        when(urlShortenerService.shortenUrl(eq("https://www.example.com"), eq("existing")))
+        when(urlShortenerService.shortenUrl(
+                        eq("https://www.example.com"), eq("existing"), isNull()))
                 .thenThrow(
                         new ShortUrlAlreadyExistsException(
                                 "existing", List.of("exist-26", "exist-v2", "existi-2")));
@@ -125,7 +128,7 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andExpect(jsonPath("$.suggestions[2]").value("existi-2"));
 
         verify(urlShortenerService, times(1))
-                .shortenUrl(eq("https://www.example.com"), eq("existing"));
+                .shortenUrl(eq("https://www.example.com"), eq("existing"), isNull());
     }
 
     @Test
@@ -144,7 +147,7 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(ErrorCodes.VALIDATION_ERROR));
 
-        verify(urlShortenerService, never()).shortenUrl(any(), any());
+        verify(urlShortenerService, never()).shortenUrl(any(), any(), any());
     }
 
     @Test
@@ -162,7 +165,7 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andDo(print())
                 .andExpect(status().isBadRequest());
 
-        verify(urlShortenerService, never()).shortenUrl(any(), any());
+        verify(urlShortenerService, never()).shortenUrl(any(), any(), any());
     }
 
     @Test
@@ -181,6 +184,6 @@ public class UrlShortenerControllerCustomAliasTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(ErrorCodes.VALIDATION_ERROR));
 
-        verify(urlShortenerService, never()).shortenUrl(any(), any());
+        verify(urlShortenerService, never()).shortenUrl(any(), any(), any());
     }
 }

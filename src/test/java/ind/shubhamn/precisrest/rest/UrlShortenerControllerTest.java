@@ -52,7 +52,7 @@ public class UrlShortenerControllerTest {
         entity.setShortUrl("GRNHv-Vd");
         entity.setLongUrl("http://www.google.com");
 
-        when(urlShortenerService.shortenUrl(any(), isNull())).thenReturn(entity);
+        when(urlShortenerService.shortenUrl(any(), isNull(), isNull())).thenReturn(entity);
         String url = "http://localhost:8080/app/rest/shorten";
         String bodyJson = new ObjectMapper().writeValueAsString(request);
         MvcResult result =
@@ -60,20 +60,21 @@ public class UrlShortenerControllerTest {
                         .andDo(print())
                         .andExpect(status().isOk())
                         .andReturn();
-        verify(urlShortenerService, times(1)).shortenUrl(any(), isNull());
+        verify(urlShortenerService, times(1)).shortenUrl(any(), isNull(), isNull());
     }
 
     @Test
     public void createShortenedUrlWithExceptionTest() throws Exception {
         ShortenUrlRequestDTO request = new ShortenUrlRequestDTO();
         request.setLongUrl("http://www.google.com"); // Set a valid URL to pass validation
-        when(urlShortenerService.shortenUrl(any(), isNull())).thenThrow(new RuntimeException());
+        when(urlShortenerService.shortenUrl(any(), isNull(), isNull()))
+                .thenThrow(new RuntimeException());
         String url = "http://localhost:8080/app/rest/shorten";
         String bodyJson = new ObjectMapper().writeValueAsString(request);
         mockMvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content(bodyJson))
                 .andDo(print())
                 .andExpect(status().is5xxServerError());
-        verify(urlShortenerService, times(1)).shortenUrl(any(), isNull());
+        verify(urlShortenerService, times(1)).shortenUrl(any(), isNull(), isNull());
     }
 
     @Test

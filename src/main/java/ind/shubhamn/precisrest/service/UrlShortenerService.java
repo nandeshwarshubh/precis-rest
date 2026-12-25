@@ -1,12 +1,18 @@
 package ind.shubhamn.precisrest.service;
 
+import ind.shubhamn.precisrest.config.ExpiryConfig;
 import ind.shubhamn.precisrest.dao.UrlShortenerDAO;
+import ind.shubhamn.precisrest.exception.InvalidExpiryException;
 import ind.shubhamn.precisrest.exception.ShortUrlAlreadyExistsException;
+import ind.shubhamn.precisrest.exception.UrlExpiredException;
 import ind.shubhamn.precisrest.model.ShortenedUrl;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -29,6 +35,7 @@ public class UrlShortenerService {
     private static final int MIN_ALIAS_LENGTH = 3;
     private static final int MAX_ALIAS_LENGTH = 8;
     private static final int SUGGESTION_COUNT = 3;
+    private static final int MAX_SALT_ATTEMPTS = 10;
     private static final Pattern VALID_ALIAS_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{3,8}$");
     private static final Set<String> RESERVED_ALIASES = Set.of("api");
     private static final String RANDOM_ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -36,8 +43,30 @@ public class UrlShortenerService {
 
     @Autowired private UrlShortenerDAO urlShortenerDAO;
 
+    @Autowired(required = false)
+    private ExpiryConfig expiryConfig = new ExpiryConfig();
+
+    @Autowired(required = false)
+    private Clock clock = Clock.systemUTC();
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    void setExpiryConfig(ExpiryConfig expiryConfig) {
+        this.expiryConfig = expiryConfig;
+    }
+
+    private Clock effectiveClock() {
+        return clock != null ? clock : Clock.systemUTC();
+    }
+
+    private ExpiryConfig effectiveExpiryConfig() {
+        return expiryConfig != null ? expiryConfig : new ExpiryConfig();
+    }
+
     /**
-     * Shortens a URL with a custom alias or a SHA-256 hash (auto-generated alias)
+     * Shortens a URL with a custom alias or a SHA-256 hash (auto-generated alias) without expiry.
      *
      * @param longUrl The URL to shorten
      * @param customAlias The custom alias to use as short URL (can be null for auto-generation)
@@ -46,24 +75,67 @@ public class UrlShortenerService {
      * @throws ShortUrlAlreadyExistsException if the custom alias is already in use
      */
     public ShortenedUrl shortenUrl(String longUrl, String customAlias) throws Exception {
-        logger.trace("shortenUrl called: longUrl={}, customAlias={}", longUrl, customAlias);
+        return shortenUrl(longUrl, customAlias, null);
+    }
 
-        logger.debug("Processing URL shortening: customAlias={}", customAlias);
+    /**
+     * Shortens a URL with an optional custom alias and optional expiration timestamp.
+     *
+     * @param longUrl The URL to shorten
+     * @param customAlias The custom alias to use as short URL (can be null for auto-generation)
+     * @param expiresAt Optional UTC expiration timestamp (null for never expires)
+     * @return The ShortenedUrl entity
+     * @throws Exception if hashing fails
+     * @throws ShortUrlAlreadyExistsException if the custom alias is already in use (including
+     *     expired tombstoned aliases)
+     * @throws InvalidExpiryException if expiresAt is outside the configured bounds
+     */
+    public ShortenedUrl shortenUrl(String longUrl, String customAlias, Instant expiresAt)
+            throws Exception {
+        logger.trace(
+                "shortenUrl called: longUrl={}, customAlias={}, expiresAt={}",
+                longUrl,
+                customAlias,
+                expiresAt);
+
+        validateExpiry(expiresAt);
+
+        logger.debug(
+                "Processing URL shortening: customAlias={}, expiresAt={}", customAlias, expiresAt);
 
         if (customAlias == null || customAlias.trim().isEmpty()) {
             logger.info("Generating auto-generated short URL using SHA-256 for: {}", longUrl);
 
-            logger.debug("Computing SHA-256 hash for URL");
-
-            byte[] encodedHash = getSHA256ByteArray(longUrl);
-            ShortenedUrl shortenedUrl = new ShortenedUrl();
-            String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(encodedHash);
-            String shortUrl = encoded.substring(0, 8);
+            String shortUrl;
+            if (expiresAt != null) {
+                logger.debug("Explicit expiry requested; generating salted unique short URL");
+                shortUrl = generateUniqueSaltedShortCode(longUrl, expiresAt);
+            } else {
+                shortUrl = computeShortCode(longUrl);
+                if (RESERVED_ALIASES.contains(shortUrl.toLowerCase(Locale.ROOT))) {
+                    shortUrl = generateUniqueSaltedShortCode(longUrl, null);
+                } else {
+                    Optional<ShortenedUrl> existing = urlShortenerDAO.findByShortUrl(shortUrl);
+                    if (existing.isPresent()) {
+                        ShortenedUrl found = existing.get();
+                        if (found.getLongUrl().equals(longUrl) && found.getExpiresAt() == null) {
+                            logger.info("Returning existing permanent shortened URL: {}", shortUrl);
+                            return found;
+                        }
+                        logger.debug(
+                                "Base hash {} conflicts with existing row; generating salted code",
+                                shortUrl);
+                        shortUrl = generateUniqueSaltedShortCode(longUrl, null);
+                    }
+                }
+            }
 
             logger.debug("Generated short URL: {}", shortUrl);
 
+            ShortenedUrl shortenedUrl = new ShortenedUrl();
             shortenedUrl.setShortUrl(shortUrl);
             shortenedUrl.setLongUrl(longUrl);
+            shortenedUrl.setExpiresAt(expiresAt);
 
             logger.info("Saving auto-generated shortened URL: {}", shortUrl);
 
@@ -74,7 +146,7 @@ public class UrlShortenerService {
 
         logger.debug("Checking if custom alias already exists: {}", customAlias);
 
-        // Check if the custom alias already exists
+        // Check if the custom alias already exists (expired aliases stay tombstoned forever)
         Optional<ShortenedUrl> existing = urlShortenerDAO.findByShortUrl(customAlias);
         if (existing.isPresent()) {
             logger.warn("Custom alias already exists: {}", customAlias);
@@ -88,17 +160,79 @@ public class UrlShortenerService {
         ShortenedUrl shortenedUrl = new ShortenedUrl();
         shortenedUrl.setShortUrl(customAlias);
         shortenedUrl.setLongUrl(longUrl);
+        shortenedUrl.setExpiresAt(expiresAt);
 
         logger.info("Saving custom alias shortened URL: {}", customAlias);
 
         return saveShortenedUrl(shortenedUrl);
     }
 
-    private byte[] getSHA256ByteArray(String longUrl) throws NoSuchAlgorithmException {
-        logger.trace("Computing SHA-256 hash for: {}", longUrl);
+    private void validateExpiry(Instant expiresAt) {
+        if (expiresAt == null) {
+            return;
+        }
+        Instant now = effectiveClock().instant();
+        ExpiryConfig config = effectiveExpiryConfig();
+        Duration ttl = Duration.between(now, expiresAt);
+
+        if (ttl.compareTo(config.getMinTtl()) < 0) {
+            throw new InvalidExpiryException(
+                    "Expiration time must be at least "
+                            + formatDuration(config.getMinTtl())
+                            + " in the future.");
+        }
+        if (ttl.compareTo(config.getMaxTtl()) > 0) {
+            throw new InvalidExpiryException(
+                    "Expiration time cannot exceed "
+                            + formatDuration(config.getMaxTtl())
+                            + " from now.");
+        }
+    }
+
+    private String formatDuration(Duration duration) {
+        if (duration.toDays() > 0 && duration.toHoursPart() == 0 && duration.toMinutesPart() == 0) {
+            long days = duration.toDays();
+            return days + (days == 1 ? " day" : " days");
+        }
+        if (duration.toHours() > 0 && duration.toMinutesPart() == 0) {
+            long hours = duration.toHours();
+            return hours + (hours == 1 ? " hour" : " hours");
+        }
+        if (duration.toMinutes() > 0 && duration.toSecondsPart() == 0) {
+            long minutes = duration.toMinutes();
+            return minutes + (minutes == 1 ? " minute" : " minutes");
+        }
+        long seconds = duration.toSeconds();
+        return seconds + (seconds == 1 ? " second" : " seconds");
+    }
+
+    private String computeShortCode(String input) throws NoSuchAlgorithmException {
+        byte[] encodedHash = getSHA256ByteArray(input);
+        String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(encodedHash);
+        return encoded.substring(0, MAX_ALIAS_LENGTH);
+    }
+
+    private String generateUniqueSaltedShortCode(String longUrl, Instant expiresAt)
+            throws NoSuchAlgorithmException {
+        String expiryPart = expiresAt != null ? expiresAt.toString() : "permanent";
+        for (int attempt = 0; attempt < MAX_SALT_ATTEMPTS; attempt++) {
+            byte[] saltBytes = new byte[12];
+            SECURE_RANDOM.nextBytes(saltBytes);
+            String salt = Base64.getUrlEncoder().withoutPadding().encodeToString(saltBytes);
+            String candidate = computeShortCode(longUrl + ":" + expiryPart + ":" + salt);
+            if (!RESERVED_ALIASES.contains(candidate.toLowerCase(Locale.ROOT))
+                    && urlShortenerDAO.findByShortUrl(candidate).isEmpty()) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Unable to generate a unique short URL");
+    }
+
+    private byte[] getSHA256ByteArray(String input) throws NoSuchAlgorithmException {
+        logger.trace("Computing SHA-256 hash");
 
         MessageDigest messageDigest = MessageDigest.getInstance("SHA-256");
-        byte[] hash = messageDigest.digest(longUrl.getBytes(StandardCharsets.UTF_8));
+        byte[] hash = messageDigest.digest(input.getBytes(StandardCharsets.UTF_8));
 
         logger.trace("SHA-256 hash computed successfully");
 
@@ -109,9 +243,10 @@ public class UrlShortenerService {
         logger.trace("Saving shortened URL to database: {}", shortenedUrl.getShortUrl());
 
         logger.debug(
-                "Persisting URL mapping: {} -> {}",
+                "Persisting URL mapping: {} -> {} (expiresAt={})",
                 shortenedUrl.getShortUrl(),
-                shortenedUrl.getLongUrl());
+                shortenedUrl.getLongUrl(),
+                shortenedUrl.getExpiresAt());
 
         ShortenedUrl saved = urlShortenerDAO.save(shortenedUrl);
 
@@ -125,7 +260,8 @@ public class UrlShortenerService {
      *
      * @param shortUrl The short URL identifier
      * @return The ShortenedUrl entity
-     * @throws NoSuchElementException if the short URL is not found
+     * @throws java.util.NoSuchElementException if the short URL is not found
+     * @throws UrlExpiredException if the short URL has expired
      */
     public ShortenedUrl getLongUrl(String shortUrl) {
         logger.trace("getLongUrl called: shortUrl={}", shortUrl);
@@ -138,12 +274,19 @@ public class UrlShortenerService {
 
         if (shortenedUrl.isEmpty()) {
             logger.warn("Short URL not found: {}", shortUrl);
-        } else {
-            logger.debug("Found long URL: {}", shortenedUrl.get().getLongUrl());
-            logger.info("Successfully retrieved long URL for: {}", shortUrl);
+            return shortenedUrl.orElseThrow();
         }
 
-        return shortenedUrl.orElseThrow();
+        ShortenedUrl entity = shortenedUrl.get();
+        if (entity.isExpired(effectiveClock().instant())) {
+            logger.warn("Short URL has expired: {}", shortUrl);
+            throw new UrlExpiredException(shortUrl);
+        }
+
+        logger.debug("Found long URL: {}", entity.getLongUrl());
+        logger.info("Successfully retrieved long URL for: {}", shortUrl);
+
+        return entity;
     }
 
     /**

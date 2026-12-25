@@ -15,6 +15,9 @@ public final class ErrorCodes {
     /** Error code when a requested resource is not found */
     public static final String NOT_FOUND = "NOT_FOUND";
 
+    /** Error code when a requested short URL has expired */
+    public static final String URL_EXPIRED = "URL_EXPIRED";
+
     /** Error code when a custom alias already exists in the database */
     public static final String ALIAS_ALREADY_EXISTS = "ALIAS_ALREADY_EXISTS";
 
